@@ -98,9 +98,12 @@ alineado con las prácticas reales y los requisitos aplicables.
   numéricas de 4 a 12 dígitos. El administrador verifica manualmente en el banco
   si el pago se recibió y aprueba o rechaza el reporte; una referencia no se
   puede reutilizar desde la interfaz mientras otro reporte con ella no esté
-  rechazado. El campo de monto inicia en `0.00` (o `0,00` en Bs) y aplica una
-  máscara de centavos: al escribir o pegar dígitos los interpreta con dos
-  decimales automáticos (por ejemplo, `1234` se muestra como `12.34` / `12,34`).
+  rechazado. El monto máximo reportable es el saldo adeudado menos otros pagos
+  que sigan pendientes de validación; la app y las reglas de Firestore rechazan
+  montos que superen el saldo. El campo de monto inicia en `0.00` (o `0,00` en
+  Bs) y aplica una máscara de centavos: al escribir o pegar dígitos los
+  interpreta con dos decimales automáticos (por ejemplo, `1234` se muestra
+  como `12.34` / `12,34`).
 - Consulta historial de pagos y consumos, y recibe onboarding y aviso de
   privacidad.
 - Visualiza precios y productos disponibles, ocultando items sin stock.
@@ -458,6 +461,10 @@ documentación ya cubre el cambio o qué se añadió. No crear el commit sin cer
 esa comprobación.
 
 ## Historial de actualizaciones recientes
+- **2026-11-17:** los reportes de pago de clientes no pueden superar el saldo
+  adeudado disponible; se descuentan reportes pendientes al calcular el máximo
+  y se vuelve a validar el saldo al registrar y aprobar para evitar pagos por
+  encima de la deuda, incluso si el saldo cambió mientras el reporte esperaba.
 
 - **2026-11-06:** el panel administrativo filtra clientes por saldo actual y
   permite preparar varios productos antes de registrar un consumo atómico;

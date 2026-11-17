@@ -62,6 +62,9 @@ service cloud.firestore {
             ])
             && request.resource.data.amountUSD is number
             && request.resource.data.amountUSD > 0
+            && get(/databases/$(database)/documents/users/$(request.resource.data.userId)).data.balanceUSD is number
+            && request.resource.data.amountUSD
+              <= get(/databases/$(database)/documents/users/$(request.resource.data.userId)).data.balanceUSD
             && request.resource.data.reference is string
             && request.resource.data.reference.matches('^[0-9]{4,12}$'))
           ||
@@ -88,6 +91,11 @@ service cloud.firestore {
             && getAfter(/databases/$(database)/documents/financials/global).data.totalCollectedUSD
               == get(/databases/$(database)/documents/financials/global).data.totalCollectedUSD
                 + resource.data.amountUSD
+            && get(/databases/$(database)/documents/users/$(resource.data.userId)).data.balanceUSD
+              >= resource.data.amountUSD
+            && getAfter(/databases/$(database)/documents/users/$(resource.data.userId)).data.balanceUSD
+              == get(/databases/$(database)/documents/users/$(resource.data.userId)).data.balanceUSD
+                - resource.data.amountUSD
           )
         );
       allow delete: if isAdmin();
