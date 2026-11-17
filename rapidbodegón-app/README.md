@@ -39,6 +39,12 @@ en la versión inicial:
   cliente un encabezado adaptable a móviles y mayor separación entre secciones.
 - El panel administrativo comparte la identidad visual del inicio de sesión y
   ClientView, con adaptaciones para modo claro, gráficos y estados.
+- Tarjetas, encabezados, botones y campos comparten tratamiento visual; los
+  controles principales conservan foco visible, y los campos de cliente/admin
+  usan tamaño de lectura cómodo en móvil. Superficies y bordes se adaptan al
+  tema claro y oscuro. Login permite desplazamiento vertical en pantallas bajas
+  y mantiene visible su botón de acceso junto al aviso de privacidad, que
+  conserva contraste legible en tema claro.
 - Google Analytics 4 mide vistas generales solo después de que la persona acepta
   la analítica; se puede rechazar o retirar el consentimiento desde Privacidad.
 - Scripts de administración con Firebase Admin SDK para crear usuarios y
@@ -266,10 +272,14 @@ menos los egresos del mismo período. El disponible global es acumulado entre
 ciclos y no se reinicia al corte. En el panel, el historial del cliente lista
 solo sus consumos completados desde el corte vigente.
 
-La inicialización de Firebase App Check está temporalmente desactivada en el
-cliente: la carga de reCAPTCHA fallaba en producción e impedía usar Firestore.
-App Check no está actualmente en modo `Enforced`; antes de habilitarlo o
-endurecerlo, hay que corregir y verificar su inicialización en producción.
+Firebase App Check sigue desactivado por defecto y solo se inicializa si
+`VITE_APP_CHECK_ENABLED=true`, hay una clave `VITE_RECAPTCHA_SITE_KEY` y no se
+usan emuladores. Antes de inicializarlo, el cliente comprueba durante hasta
+cuatro segundos si el endpoint de reCAPTCHA Enterprise es alcanzable; si falla,
+continúa la sesión sin App Check para evitar que una carga bloqueada deje
+Firestore esperando indefinidamente. La CSP de Vercel permite ese chequeo.
+App Check no está actualmente en modo `Enforced`; antes de activarlo en un
+entorno real, valida la clave, el dominio y el flujo de Auth/Firestore.
 
 Antes de confiar en producción:
 
@@ -402,10 +412,17 @@ producción.
 ## Documentación adicional
 
 - `memory.md`: contexto técnico, stack y arquitectura del repositorio.
-- `agent.md` y `.github/copilot-instructions.md`: pautas generales de trabajo.
-- `.github/agents/*.agent.md`: instrucciones de los agentes especializados, incluidos
-  desarrollo (RapidBodegón), Fase 2 (Cloud Functions/WhatsApp), Fase 3
-  (PWA/Capacitor), UX Expert y auditoría del repositorio (`repo-audit.agent.md`).
+- `agent.md` es un punto de entrada que remite a las pautas canónicas de
+  `.github/copilot-instructions.md`; `memory.md` contiene contexto técnico.
+- `.github/agents/*.agent.md`: agente general (RapidBodegon) y especialistas
+  opcionales para UX, auditoría, backend Firebase (RapidBodegon-Backend) y
+  mantenimiento web/PWA/Capacitor (RapidBodegon-Platform). Los especialistas
+  orientan tareas acotadas; sus alcances y verificaciones no implican que una
+  migración o validación en producción ya se haya completado.
+- `.agents/skills/modern-web-guidance/`: guías de plataforma web para apoyar
+  tareas de interfaz, accesibilidad y rendimiento. Son orientación para los
+  agentes, no dependencias de la aplicación; adapta sus recomendaciones a React,
+  TypeScript y la compatibilidad web/PWA/Capacitor del proyecto.
 
 ## Tema visual
 
@@ -461,11 +478,30 @@ documentación ya cubre el cambio o qué se añadió. No crear el commit sin cer
 esa comprobación.
 
 ## Historial de actualizaciones recientes
+
 - **2026-11-17:** los reportes de pago de clientes no pueden superar el saldo
   adeudado disponible; se descuentan reportes pendientes al calcular el máximo
   y se vuelve a validar el saldo al registrar y aprobar para evitar pagos por
   encima de la deuda, incluso si el saldo cambió mientras el reporte esperaba.
-
+- **2026-11-17:** App Check queda habilitable explícitamente por variable de
+  entorno; un chequeo acotado de reCAPTCHA evita dejar Firestore esperando si el
+  script no es alcanzable, y la CSP permite la solicitud necesaria. El estado
+  predeterminado sigue desactivado y no se habilita `Enforced`.
+- **2026-11-11:** se incorpora Modern Web Guidance como skill compartido para
+  asistentes de código, con guías versionadas en `.agents/skills/` y
+  `skills-lock.json`. Es una herramienta de desarrollo; no modifica el
+  comportamiento de la aplicación ni añade dependencias npm.
+- **2026-11-10:** se reorganizan las personalizaciones de agentes: las
+  instrucciones generales se consolidan en `.github/copilot-instructions.md`,
+  los agentes de backend y plataforma dejan de estar definidos como fases con
+  requisitos de cierre obsoletos, y `agent.md` pasa a ser un punto de entrada.
+  Se actualiza esta documentación; no cambia el comportamiento de la app.
+- **2026-11-06:** se unifica el tratamiento visual de tarjetas, encabezados,
+  botones y campos de ClientView y AdminView, con superficies acordes al tema,
+  espaciado compacto de encabezados en móvil y controles de formulario legibles.
+  Login ya no recorta su contenido vertical en pantallas bajas y se mejora el
+  contraste del aviso de privacidad en tema claro; en móvil, el aviso ya no
+  cubre el botón de acceso.
 - **2026-11-06:** el panel administrativo filtra clientes por saldo actual y
   permite preparar varios productos antes de registrar un consumo atómico;
   también reorganiza las secciones en móvil. Los importes de consumo y el saldo

@@ -36,11 +36,11 @@ export const PrivacyNoticeLink = ({ currentScreen }: { currentScreen: AnalyticsV
 
   return (
     <>
-      <aside className="fixed bottom-4 right-4 z-50 w-[min(24rem,calc(100vw-2rem))]">
+      <aside className="privacy-notice fixed bottom-4 right-4 z-50 w-[min(24rem,calc(100vw-2rem))]">
         {consentState.consent === null ? (
-          <div className="rounded-xl border border-slate-700 bg-slate-900 p-4 shadow-xl">
-            <h2 className="font-semibold text-slate-100">Preferencias de privacidad</h2>
-            <p className="mt-2 text-sm text-slate-300">
+          <div className="privacy-consent-card rounded-xl border border-slate-700 bg-slate-900 p-4 shadow-xl">
+            <h2 className="privacy-heading font-semibold text-slate-100">Preferencias de privacidad</h2>
+            <p className="privacy-description mt-2 text-sm text-slate-300">
               ¿Permites medición básica del uso de la aplicación con Google Analytics?
               No se enviarán datos de cuenta ni movimientos financieros.
             </p>
