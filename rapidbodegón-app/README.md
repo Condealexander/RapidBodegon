@@ -479,6 +479,9 @@ esa comprobación.
 
 ## Historial de actualizaciones recientes
 
+- **2026-12-01:** se sustituyen dos temporizadores manuales de cancelación de
+  solicitudes externas por `AbortSignal.timeout`, conservando los límites de
+  cuatro y diez segundos para App Check y la consulta de tasa.
 - **2026-11-17:** los reportes de pago de clientes no pueden superar el saldo
   adeudado disponible; se descuentan reportes pendientes al calcular el máximo
   y se vuelve a validar el saldo al registrar y aprobar para evitar pagos por

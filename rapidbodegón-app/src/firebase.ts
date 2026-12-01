@@ -19,15 +19,15 @@ const APP_CHECK_ENABLED = import.meta.env.VITE_APP_CHECK_ENABLED === 'true';
 const RECAPTCHA_SCRIPT_URL = 'https://www.google.com/recaptcha/enterprise.js';
 
 const recaptchaReachable = async (timeoutMs = 4000): Promise<boolean> => {
-  const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
-    await fetch(RECAPTCHA_SCRIPT_URL, { mode: 'no-cors', cache: 'no-store', signal: controller.signal });
+    await fetch(RECAPTCHA_SCRIPT_URL, {
+      mode: 'no-cors',
+      cache: 'no-store',
+      signal: AbortSignal.timeout(timeoutMs),
+    });
     return true;
   } catch {
     return false;
-  } finally {
-    window.clearTimeout(timer);
   }
 };
 
