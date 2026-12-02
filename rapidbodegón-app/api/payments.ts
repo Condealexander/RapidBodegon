@@ -2,7 +2,7 @@ import type { DocumentSnapshot, Transaction } from 'firebase-admin/firestore';
 import { FieldValue } from 'firebase-admin/firestore';
 import {
   adminDb,
-} from './_lib/firebase-admin';
+} from './_lib/firebase-admin.js';
 import {
   ApiError,
   type ApiRequest,
@@ -11,7 +11,7 @@ import {
   requireAdmin,
   requireUser,
   sendError,
-} from './_lib/http';
+} from './_lib/http.js';
 
 const PAYMENT_REFERENCE_PATTERN = /^\d{4,12}$/;
 
