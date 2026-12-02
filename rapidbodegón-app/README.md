@@ -369,8 +369,7 @@ npm run analyze
 - `npm run build`: build de producción de la app.
 - `npm run analyze`: genera `dist/stats.html` para revisar tamaño y chunks.
 - `npm run cap:sync`: compila y sincroniza cambios con Capacitor.
-- `npm --prefix functions run build`: compila Cloud Functions.
-- `firebase emulators:exec --only auth,firestore,functions --project demo-rapidbodegon "<comando de validación>"`: ejecuta una validación contra emuladores locales sin acceder a producción.
+- La API financiera se ejecuta en Vercel; las operaciones usan Firebase Admin SDK y no tienen emulador local de Cloud Functions.
 - `firebase emulators:exec --only firestore,auth --project demo-cycle-volume "node --experimental-strip-types --test src/utils/cycle.test.mjs"`: prueba cierres por período con más de 1.000 movimientos sintéticos y reglas locales.
 
 En VS Code, `.vscode/mcp.json` configura Playwright MCP para interactuar con la
