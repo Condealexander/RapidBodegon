@@ -31,8 +31,14 @@ export async function requireUser(req: ApiRequest): Promise<DecodedIdToken> {
 
   try {
     return await adminAuth.verifyIdToken(match[1], true);
-  } catch {
-    throw new ApiError(401, 'La sesión expiró. Inicia sesión nuevamente.');
+  } catch (error) {
+    const authError = error as { code?: string; message?: string; name?: string };
+    console.error('[Vercel API] Firebase ID token verification failed:', {
+      code: authError?.code ?? 'unknown',
+      name: authError?.name ?? 'Error',
+      message: authError?.message ?? 'No error message',
+    });
+    throw new ApiError(401, 'No se pudo validar la sesión para reportar el pago. Inicia sesión nuevamente.');
   }
 }
 
