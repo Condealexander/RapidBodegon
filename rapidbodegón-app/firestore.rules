@@ -33,8 +33,7 @@ service cloud.firestore {
 
       // Admins can update any profile. Clients may only edit their own
       // display name — balanceUSD can never be touched by a client write.
-      allow update: if (isAdmin()
-        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['pendingPaymentCents']))
+      allow update: if isAdmin()
         || (isOwner(userId)
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name']));
 
@@ -51,14 +50,22 @@ service cloud.firestore {
     match /transactions/{txId} {
       allow read: if isSignedIn() && (isAdmin() || resource.data.userId == request.auth.uid);
 
-      // Payment mutations are restricted to the callable backend (Admin SDK).
-      // Admin client writes remain available for the existing consumption flow.
-      allow create: if (isAdmin() && request.resource.data.type == 'CONSUMPTION')
-        || (isOwner(request.resource.data.userId)
+      // Keep existing client reporting online until the callable backend is deployed.
+      allow create: if isAdmin() || (isOwner(request.resource.data.userId)
         && request.resource.data.id == txId
         && request.resource.data.status == 'PENDING'
         && request.resource.data.date is string
-        && request.resource.data.type == 'CONSUMPTION'
+        && (
+          (request.resource.data.type == 'PAYMENT'
+            && request.resource.data.keys().hasOnly([
+              'id', 'userId', 'type', 'amountUSD', 'date', 'status', 'reference'
+            ])
+            && request.resource.data.amountUSD is number
+            && request.resource.data.amountUSD > 0
+            && request.resource.data.reference is string
+            && request.resource.data.reference.matches('^[0-9]{4,12}$'))
+          ||
+          (request.resource.data.type == 'CONSUMPTION'
             && request.resource.data.keys().hasOnly([
               'id', 'userId', 'type', 'amountUSD', 'date', 'status', 'productId', 'quantity'
             ])
@@ -67,12 +74,23 @@ service cloud.firestore {
             && request.resource.data.productId is string
             && request.resource.data.quantity is int
             && request.resource.data.quantity > 0
-            && request.resource.data.quantity <= 50);
+            && request.resource.data.quantity <= 50)
+        ));
 
       allow update: if isAdmin()
-        && resource.data.type != 'PAYMENT'
-        && request.resource.data.type == resource.data.type;
-      allow delete: if isAdmin() && resource.data.type != 'PAYMENT';
+        && (
+          resource.data.type != 'PAYMENT'
+          || resource.data.status != 'PENDING'
+          || request.resource.data.status != 'COMPLETED'
+          || (
+            request.resource.data.amountUSD == resource.data.amountUSD
+            && get(/databases/$(database)/documents/financials/global).data.initialized == true
+            && getAfter(/databases/$(database)/documents/financials/global).data.totalCollectedUSD
+              == get(/databases/$(database)/documents/financials/global).data.totalCollectedUSD
+                + resource.data.amountUSD
+          )
+        );
+      allow delete: if isAdmin();
     }
 
     // --- config ---

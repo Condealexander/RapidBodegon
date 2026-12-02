@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback, ReactNode } from 'react';
 import { User, Product, Transaction, AppConfig, Expense, FinancialTotals } from '../types';
 import { mockProducts, mockConfig, mockTransactions } from '../data/mock';
-import { db, auth, functions } from '../firebase';
+import { db, auth } from '../firebase';
 import {
   collection, doc, onSnapshot, setDoc, updateDoc, increment, getDoc, getDocFromServer,
   runTransaction, writeBatch, query, where, orderBy, limit
@@ -14,7 +14,6 @@ import {
   User as FirebaseAuthUser,
   UserCredential
 } from 'firebase/auth';
-import { httpsCallable } from 'firebase/functions';
 import { getPreviousCutoff, listPastUnclosedCycles } from '../utils/cycle';
 import { fromCents, toCents } from '../utils/format';
 import { closeCycleIfMissing } from './cycleClosures';
@@ -671,30 +670,46 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
   };
 
   const reportPayment = async (userId: string, amountUSD: number, reference: string): Promise<RegisterResult> => {
-    if (!currentUser || currentUser.id !== userId || currentUser.role !== 'CLIENT') {
-      return { success: false, error: 'Solo puedes reportar pagos de tu propia cuenta.' };
-    }
-    const amountCents = toCents(amountUSD);
-    if (!Number.isFinite(amountUSD) || !Number.isSafeInteger(amountCents) || amountCents <= 0) {
-      return { success: false, error: 'Ingresa un monto válido.' };
-    }
-
     try {
-      const reportPaymentCall = httpsCallable(functions, 'reportPayment');
-      await reportPaymentCall({
-        amountUSD: fromCents(amountCents),
-        reference: reference.trim(),
-      });
+      const txRef = doc(collection(db, 'transactions'));
+      const newTx: Transaction = {
+        id: txRef.id,
+        userId,
+        type: 'PAYMENT',
+        amountUSD,
+        date: new Date().toISOString(),
+        status: 'PENDING',
+        reference
+      };
+      await setDoc(txRef, newTx);
       return { success: true };
-    } catch (e: any) {
-      return { success: false, error: e?.message || 'No se pudo reportar el pago. Intenta de nuevo.' };
+    } catch {
+      return { success: false, error: 'No se pudo reportar el pago. Intenta de nuevo.' };
     }
   };
 
   const approvePayment = async (transactionId: string): Promise<RegisterResult> => {
+    const txRef = doc(db, 'transactions', transactionId);
+    const financialRef = doc(db, 'financials', 'global');
     try {
-      const approvePaymentCall = httpsCallable(functions, 'confirmPayment');
-      await approvePaymentCall({ transactionId });
+      await runTransaction(db, async (transaction) => {
+        const txSnap = await transaction.get(txRef);
+        if (!txSnap.exists()) throw new Error('La transacción ya no existe.');
+        const tx = txSnap.data() as Transaction;
+        if (tx.type !== 'PAYMENT' || tx.status !== 'PENDING') {
+          throw new Error('Ese pago ya fue procesado.');
+        }
+        const financialSnap = await transaction.get(financialRef);
+        if (!financialSnap.exists() || financialSnap.get('initialized') !== true) {
+          throw new Error('La cuenta global aún no está inicializada. Ejecuta el script de inicialización financiera antes de aprobar pagos.');
+        }
+        transaction.update(txRef, { status: 'COMPLETED' });
+        transaction.update(doc(db, 'users', tx.userId), { balanceUSD: increment(-tx.amountUSD) });
+        transaction.update(financialRef, {
+          totalCollectedUSD: increment(tx.amountUSD),
+          updatedAt: new Date().toISOString(),
+        });
+      });
       return { success: true };
     } catch (e: any) {
       return { success: false, error: e?.message || 'No se pudo aprobar el pago. Intenta de nuevo.' };
@@ -702,9 +717,17 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
   };
 
   const rejectPayment = async (transactionId: string): Promise<RegisterResult> => {
+    const txRef = doc(db, 'transactions', transactionId);
     try {
-      const rejectPaymentCall = httpsCallable(functions, 'rejectPayment');
-      await rejectPaymentCall({ transactionId });
+      await runTransaction(db, async (transaction) => {
+        const txSnap = await transaction.get(txRef);
+        if (!txSnap.exists()) throw new Error('La transacción ya no existe.');
+        const tx = txSnap.data() as Transaction;
+        if (tx.type !== 'PAYMENT' || tx.status !== 'PENDING') {
+          throw new Error('Ese pago ya fue procesado.');
+        }
+        transaction.update(txRef, { status: 'REJECTED' });
+      });
       return { success: true };
     } catch (e: any) {
       return { success: false, error: e?.message || 'No se pudo rechazar el pago. Intenta de nuevo.' };
@@ -784,9 +807,14 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
         return { success: true, updated: false };
       }
 
-      const response = await fetch('https://ve.dolarapi.com/v1/dolares', {
-        signal: AbortSignal.timeout(10000),
-      });
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 10000);
+      let response: Response;
+      try {
+        response = await fetch('https://ve.dolarapi.com/v1/dolares', { signal: controller.signal });
+      } finally {
+        window.clearTimeout(timeoutId);
+      }
 
       if (!response.ok) {
         throw new Error(`DolarApi respondió con HTTP ${response.status}.`);

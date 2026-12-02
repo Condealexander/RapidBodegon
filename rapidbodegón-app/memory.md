@@ -2,7 +2,7 @@
 
 ## Stack y comandos
 - React 19, TypeScript, Vite 6 y Tailwind CSS 4.
-- Firebase Authentication y Cloud Firestore; el reporte, aprobación y rechazo de pagos ya invocan Cloud Functions desde el cliente, aunque el despliegue productivo aún debe verificarse.
+- Firebase Authentication y Cloud Firestore; la app se mantiene como frontend con lógica de negocio en cliente, sin backend operativo activo.
 - Vercel publica producción desde `main` (confirmar el estado del despliegue antes de asumir que un push ya está disponible).
 - PWA con `vite-plugin-pwa` para instalar la aplicación y usarla sin conexión.
 - Capacitor para empaquetado nativo en Android e iOS.
@@ -11,7 +11,7 @@
 - `npm run analyze` genera `dist/stats.html` con detalle de chunks y peso.
 - `npm run cap:sync` compila y sincroniza la app con Capacitor.
 - `package.json` no define un script de pruebas automatizadas.
-- `functions/` usa Cloud Functions Node 22. El flujo de pagos conectado valida saldo, rol y referencias en backend y conserva atomicidad financiera; las demás operaciones pueden seguir usando Firestore desde el cliente.
+- `functions/` tiene scaffolding de Cloud Functions Node 22 listo para backend server-side, pero no conectado al cliente ni desplegado.
 
 ## Arquitectura
 - `src/store/AppContext.tsx` concentra estado compartido, autenticación y operaciones de negocio de Firestore.
@@ -22,12 +22,12 @@
 - `vite.config.ts` incluye `VitePWA`, chunk splitting y optimización por bundle.
 - `capacitor.config.ts` prepara el empaquetado nativo de la web app.
 - `firestore.rules` es la fuente de autorización del cliente; el acceso administrativo de scripts usa Firebase Admin SDK.
-- `functions/src/index.ts` implementa Callable Functions para pagos y otras operaciones administrativas. Las reglas bloquean la creación, edición o eliminación directa de pagos y la edición cliente del contador de pagos pendientes; cliente y reglas deben desplegarse coordinadamente con las Functions.
+- `functions/src/index.ts` está preparado para validar UID y permisos de admin, pero la app continua usando Firestore directamente hasta migrar al backend.
 
 ## Dominio y datos
 - Los roles son `ADMIN` y `CLIENT`; el cliente entra con nombre y PIN. `AppContext.tsx` normaliza el nombre para generar un correo sintético de Firebase Auth.
 - Colecciones principales: `users/{uid}`, `products/{id}`, `transactions/{id}`, `config/global` y `cycles/{id}`.
-- Los pagos reportados comienzan como `PENDING`; el backend serializa reportes concurrentes por cliente usando `pendingPaymentCents`, y solo un administrador puede aprobarlos o rechazarlos.
+- Los pagos reportados comienzan como `PENDING`; solo un administrador debe aprobarlos o rechazarlos.
 - Los consumos y pagos afectan saldos y stock. Mantener estas operaciones coherentes con las reglas de Firestore y las transacciones atómicas que ya usa el contexto.
 - Los cierres de ciclos se ponen al día cuando un administrador abre la app; esperan snapshots iniciales del servidor y se crean con transacción solo si el documento del ciclo no existe.
 - El historial de crédito y consumo se calcula en base a transacciones y cierres, con gestión de saldo y stock en la misma operación.
@@ -45,7 +45,7 @@
 - Los scripts administrativos con Firebase Admin SDK deben ejecutarse solo en entornos autorizados y nunca desde el navegador.
 - Se debe mantener la autorización tanto en `AppContext.tsx` como en `firestore.rules`.
 - Las cuentas `ADMIN` se crean o actualizan mediante scripts server-side; no desde código del cliente.
-- El flujo de pagos ya está conectado a Firebase Functions en el código, pero no se debe considerar habilitado en producción hasta desplegar y verificar Functions, reglas y frontend.
+- El backend server-side de Firebase Functions está preparado, pero no conectado ni desplegado: no se debe activar cliente ni reglas dependientes antes de validar la migración.
 
 ## Mantenimiento
 - `README.md` describe el producto y el modelo actual; validar siempre la implementación antes de tomar decisiones basadas en esa documentación.

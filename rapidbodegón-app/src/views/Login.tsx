@@ -80,7 +80,7 @@ export const Login = () => {
   };
 
   return (
-    <main className="login-shell relative flex min-h-screen items-center justify-center overflow-x-clip px-4 py-8 sm:px-6">
+    <main className="login-shell relative flex min-h-screen items-center justify-center overflow-hidden px-4 py-8 sm:px-6">
       <div className="login-snack-rain" aria-hidden="true">
         {snackShapes.map((snack, index) => (
           <span className="login-snack" key={`${snack}-${index}`}>{snack}</span>
