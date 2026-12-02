@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback, ReactNode } from 'react';
 import { User, Product, Transaction, AppConfig, Expense, FinancialTotals } from '../types';
 import { mockProducts, mockConfig, mockTransactions } from '../data/mock';
-import { db, auth } from '../firebase';
+import { db, auth, functions } from '../firebase';
 import {
   collection, doc, onSnapshot, setDoc, updateDoc, increment, getDoc, getDocFromServer,
   runTransaction, writeBatch, query, where, orderBy, limit
@@ -14,6 +14,7 @@ import {
   User as FirebaseAuthUser,
   UserCredential
 } from 'firebase/auth';
+import { httpsCallable } from 'firebase/functions';
 import { getPreviousCutoff, listPastUnclosedCycles } from '../utils/cycle';
 import { fromCents, toCents } from '../utils/format';
 import { closeCycleIfMissing } from './cycleClosures';
@@ -678,53 +679,11 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       return { success: false, error: 'Ingresa un monto válido.' };
     }
 
-    const userRef = doc(db, 'users', userId);
-    const pendingPaymentsQuery = query(
-      collection(db, 'transactions'),
-      where('userId', '==', userId)
-    );
     try {
-      const txRef = doc(collection(db, 'transactions'));
-      const newTx: Transaction = {
-        id: txRef.id,
-        userId,
-        type: 'PAYMENT',
+      const reportPaymentCall = httpsCallable(functions, 'reportPayment');
+      await reportPaymentCall({
         amountUSD: fromCents(amountCents),
-        date: new Date().toISOString(),
-        status: 'PENDING',
-        reference
-      };
-      await runTransaction(db, async (transaction) => {
-        const userSnap = await transaction.get(userRef);
-        const paymentsSnap = await transaction.get(pendingPaymentsQuery);
-        if (!userSnap.exists()) throw new Error('No se encontró tu cuenta.');
-        const balanceUSD = userSnap.get('balanceUSD');
-        if (typeof balanceUSD !== 'number' || !Number.isFinite(balanceUSD)) {
-          throw new Error('No se pudo validar el saldo adeudado. Intenta de nuevo.');
-        }
-
-        const balanceCents = toCents(balanceUSD);
-        const pendingCents = paymentsSnap.docs.reduce((total, paymentSnap) => {
-          const payment = paymentSnap.data();
-          if (payment.type !== 'PAYMENT' || payment.status !== 'PENDING') return total;
-          if (typeof payment.amountUSD !== 'number' || !Number.isFinite(payment.amountUSD)) {
-            throw new Error('No se pudo validar un pago pendiente. Contacta al administrador.');
-          }
-          const paymentCents = toCents(payment.amountUSD);
-          if (!Number.isSafeInteger(paymentCents) || paymentCents <= 0) {
-            throw new Error('No se pudo validar un pago pendiente. Contacta al administrador.');
-          }
-          return total + paymentCents;
-        }, 0);
-        if (!Number.isSafeInteger(balanceCents) || !Number.isSafeInteger(pendingCents)) {
-          throw new Error('No se pudo validar el saldo adeudado. Intenta de nuevo.');
-        }
-
-        const availableCents = Math.max(0, balanceCents - pendingCents);
-        if (amountCents > availableCents) {
-          throw new Error('El monto supera lo adeudado disponible, descontando los pagos pendientes.');
-        }
-        transaction.set(txRef, newTx);
+        reference: reference.trim(),
       });
       return { success: true };
     } catch (e: any) {
@@ -733,43 +692,9 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
   };
 
   const approvePayment = async (transactionId: string): Promise<RegisterResult> => {
-    const txRef = doc(db, 'transactions', transactionId);
-    const financialRef = doc(db, 'financials', 'global');
     try {
-      await runTransaction(db, async (transaction) => {
-        const txSnap = await transaction.get(txRef);
-        if (!txSnap.exists()) throw new Error('La transacción ya no existe.');
-        const tx = txSnap.data() as Transaction;
-        if (tx.type !== 'PAYMENT' || tx.status !== 'PENDING') {
-          throw new Error('Ese pago ya fue procesado.');
-        }
-        const userRef = doc(db, 'users', tx.userId);
-        const userSnap = await transaction.get(userRef);
-        if (!userSnap.exists()) throw new Error('No se encontró la cuenta del cliente.');
-        if (typeof tx.amountUSD !== 'number' || !Number.isFinite(tx.amountUSD)) {
-          throw new Error('El monto del pago no es válido.');
-        }
-        const amountCents = toCents(tx.amountUSD);
-        const balanceUSD = userSnap.get('balanceUSD');
-        if (!Number.isSafeInteger(amountCents) || amountCents <= 0
-          || typeof balanceUSD !== 'number' || !Number.isFinite(balanceUSD)) {
-          throw new Error('El monto o el saldo del cliente no es válido.');
-        }
-        const balanceCents = toCents(balanceUSD);
-        if (!Number.isSafeInteger(balanceCents) || amountCents > balanceCents) {
-          throw new Error('El pago supera el saldo adeudado actual del cliente.');
-        }
-        const financialSnap = await transaction.get(financialRef);
-        if (!financialSnap.exists() || financialSnap.get('initialized') !== true) {
-          throw new Error('La cuenta global aún no está inicializada. Ejecuta el script de inicialización financiera antes de aprobar pagos.');
-        }
-        transaction.update(txRef, { status: 'COMPLETED' });
-        transaction.update(userRef, { balanceUSD: fromCents(balanceCents - amountCents) });
-        transaction.update(financialRef, {
-          totalCollectedUSD: increment(fromCents(amountCents)),
-          updatedAt: new Date().toISOString(),
-        });
-      });
+      const approvePaymentCall = httpsCallable(functions, 'confirmPayment');
+      await approvePaymentCall({ transactionId });
       return { success: true };
     } catch (e: any) {
       return { success: false, error: e?.message || 'No se pudo aprobar el pago. Intenta de nuevo.' };
@@ -777,17 +702,9 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
   };
 
   const rejectPayment = async (transactionId: string): Promise<RegisterResult> => {
-    const txRef = doc(db, 'transactions', transactionId);
     try {
-      await runTransaction(db, async (transaction) => {
-        const txSnap = await transaction.get(txRef);
-        if (!txSnap.exists()) throw new Error('La transacción ya no existe.');
-        const tx = txSnap.data() as Transaction;
-        if (tx.type !== 'PAYMENT' || tx.status !== 'PENDING') {
-          throw new Error('Ese pago ya fue procesado.');
-        }
-        transaction.update(txRef, { status: 'REJECTED' });
-      });
+      const rejectPaymentCall = httpsCallable(functions, 'rejectPayment');
+      await rejectPaymentCall({ transactionId });
       return { success: true };
     } catch (e: any) {
       return { success: false, error: e?.message || 'No se pudo rechazar el pago. Intenta de nuevo.' };

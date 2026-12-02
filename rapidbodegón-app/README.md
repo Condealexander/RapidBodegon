@@ -28,8 +28,9 @@ en la versión inicial:
 - Actualización diaria de la tasa de cobro desde DolarApi al abrir el panel
   administrativo y al comenzar un nuevo día venezolano mientras la sesión de
   administración sigue activa, con opción de ajuste manual y registro de origen/hora.
-- Preparación de Cloud Functions (Node 22) para backend server-side, sin
-  conectarlas aún al cliente ni desplegarlas en producción.
+- Cloud Functions (Node 22) para reportar, aprobar y rechazar pagos desde el
+  backend. El cliente ya invoca estas operaciones; su despliegue y el de las
+  reglas que bloquean escrituras directas de pagos aún deben coordinarse.
 - Soporte para temas claro/oscuro, importación de inventario y cierre de ciclos.
 - Selección del tema claro/oscuro disponible desde el inicio de sesión; la
   preferencia guardada se conserva al entrar en la vista de cliente o admin.
@@ -105,10 +106,10 @@ alineado con las prácticas reales y los requisitos aplicables.
   si el pago se recibió y aprueba o rechaza el reporte; una referencia no se
   puede reutilizar desde la interfaz mientras otro reporte con ella no esté
   rechazado. El monto máximo reportable es el saldo adeudado menos otros pagos
-  que sigan pendientes de validación; la app y las reglas de Firestore rechazan
-  montos que superen el saldo. El campo de monto inicia en `0.00` (o `0,00` en
-  Bs) y aplica una máscara de centavos: al escribir o pegar dígitos los
-  interpreta con dos decimales automáticos (por ejemplo, `1234` se muestra
+  que sigan pendientes de validación; la callable del backend vuelve a validar
+  el saldo antes de aceptar el reporte. El campo de monto inicia en `0.00` (o
+  `0,00` en Bs) y aplica una máscara de centavos: al escribir o pegar dígitos
+  los interpreta con dos decimales automáticos (por ejemplo, `1234` se muestra
   como `12.34` / `12,34`).
 - Consulta historial de pagos y consumos, y recibe onboarding y aviso de
   privacidad.
@@ -216,24 +217,31 @@ nativo completo; esto queda como siguiente paso operativo.
 
 ## Cloud Functions y backend
 
-Hay un scaffold de Cloud Functions en `functions/` preparado con Node.js 22 y
-Firebase Functions v7. El código incluye validaciones de UID y acceso de admin,
-pero la aplicación sigue operando con Firestore y la lógica del cliente actual
-hasta que el backend se despliegue y valide en producción.
+Las Callable Functions de `functions/` usan Node.js 22 y Firebase Functions
+v7. El flujo de pagos ya está conectado desde el cliente: reportar, aprobar y
+rechazar se ejecutan server-side. El backend valida identidad, rol, saldo,
+referencias repetidas y pagos pendientes; serializa reportes concurrentes por
+cliente y actualiza en una transacción el estado del pago, el saldo, el
+acumulado financiero y `users/{uid}.pendingPaymentCents`. Ese contador interno
+se inicializa desde pagos históricos pendientes cuando se usa por primera vez.
 
-Este estado es intencional:
+`src/firebase.ts` configura Functions en `us-central1` y conecta su emulador
+cuando `VITE_USE_FIREBASE_EMULATORS=true`. Las reglas locales ya reservan las
+escrituras de pagos a Functions, pero las reglas y funciones deben desplegarse
+antes de publicar la versión web conectada. La notificación externa por
+CallMeBot sigue aplazada y no se ejecuta en este repositorio.
 
-- No se conectan Callable Functions desde el cliente.
-- No se despliegan reglas que dependan del backend antes de migrar y probar la
-  experiencia completa.
-- La notificación externa por CallMeBot queda aplazada y no se ejecuta en este
-  repositorio.
+Para validar localmente, inicia los emuladores de Auth, Firestore y Functions
+desde la carpeta de la aplicación y usa `VITE_USE_FIREBASE_EMULATORS=true` en
+el entorno de Vite. Antes de publicar, valida el flujo completo y coordina el
+despliegue de Functions, reglas y frontend; la compilación no despliega ni
+prueba recursos de Firebase en producción.
 
 ## Datos de Firestore
 
 | Colección | Campos principales |
 |---|---|
-| `users/{uid}` | `id`, `name`, `role` (`ADMIN` o `CLIENT`), `balanceUSD` |
+| `users/{uid}` | `id`, `name`, `role` (`ADMIN` o `CLIENT`), `balanceUSD`, `pendingPaymentCents?` (contador interno del backend) |
 | `products/{id}` | `id`, `name`, `priceUSD`, `stock` |
 | `transactions/{id}` | `userId`, `type` (`CONSUMPTION` o `PAYMENT`), `amountUSD`, `date`, `status` (`PENDING`, `COMPLETED` o `REJECTED`), `productId?`, `quantity?`, `reference?` |
 | `config/global` | `exchangeRate`, `cutoffDays`, `bankDetails` |
@@ -355,6 +363,7 @@ npm run analyze
 - `npm run analyze`: genera `dist/stats.html` para revisar tamaño y chunks.
 - `npm run cap:sync`: compila y sincroniza cambios con Capacitor.
 - `npm --prefix functions run build`: compila Cloud Functions.
+- `firebase emulators:exec --only auth,firestore,functions --project demo-rapidbodegon "<comando de validación>"`: ejecuta una validación contra emuladores locales sin acceder a producción.
 - `firebase emulators:exec --only firestore,auth --project demo-cycle-volume "node --experimental-strip-types --test src/utils/cycle.test.mjs"`: prueba cierres por período con más de 1.000 movimientos sintéticos y reglas locales.
 
 En VS Code, `.vscode/mcp.json` configura Playwright MCP para interactuar con la
@@ -587,6 +596,11 @@ esa comprobación.
   flotantes. Los adornos respetan movimiento reducido y no bloquean controles.
 - **2026-11-06:** se cierra el diálogo de privacidad después de guardar
   correctamente la aceptación o el rechazo de analítica.
+- **2026-12-02:** el reporte, aprobación y rechazo de pagos pasan a Callable
+  Functions con validaciones server-side y actualizaciones financieras
+  atómicas; las reglas también impiden editar/borrar pagos o alterar desde el
+  cliente el contador de pagos pendientes. El despliegue coordinado de
+  Functions, reglas y frontend queda pendiente.
 
 ## Licencia
 

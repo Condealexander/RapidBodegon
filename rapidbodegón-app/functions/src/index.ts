@@ -1,5 +1,10 @@
 import { initializeApp } from 'firebase-admin/app';
-import { FieldValue, getFirestore } from 'firebase-admin/firestore';
+import {
+  FieldValue,
+  getFirestore,
+  type DocumentSnapshot,
+  type Transaction as FirestoreTransaction,
+} from 'firebase-admin/firestore';
 import { HttpsError, onCall } from 'firebase-functions/v2/https';
 import { onDocumentCreated } from 'firebase-functions/v2/firestore';
 import { setGlobalOptions } from 'firebase-functions/v2';
@@ -49,6 +54,44 @@ function requirePositiveNumber(value: unknown, field: string): number {
     throw new HttpsError('invalid-argument', `${field} debe ser mayor que cero.`);
   }
   return value;
+}
+
+function amountToCents(value: unknown, field: string): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+    throw new HttpsError('failed-precondition', `${field} no es válido.`);
+  }
+  const cents = Math.round(value * 100);
+  if (!Number.isSafeInteger(cents) || cents <= 0) {
+    throw new HttpsError('failed-precondition', `${field} no es válido.`);
+  }
+  return cents;
+}
+
+async function readPendingPaymentCents(
+  transaction: FirestoreTransaction,
+  userId: string,
+  user: DocumentSnapshot
+): Promise<number> {
+  const storedCents = user.get('pendingPaymentCents');
+  if (storedCents !== undefined) {
+    if (!Number.isSafeInteger(storedCents) || storedCents < 0) {
+      throw new HttpsError('failed-precondition', 'El total de pagos pendientes no es válido.');
+    }
+    return storedCents;
+  }
+
+  const payments = await transaction.get(
+    db.collection('transactions').where('userId', '==', userId)
+  );
+  let totalCents = 0;
+  for (const payment of payments.docs) {
+    if (payment.get('type') !== 'PAYMENT' || payment.get('status') !== 'PENDING') continue;
+    totalCents += amountToCents(payment.get('amountUSD'), 'Un pago pendiente');
+    if (!Number.isSafeInteger(totalCents)) {
+      throw new HttpsError('failed-precondition', 'El total de pagos pendientes no es válido.');
+    }
+  }
+  return totalCents;
 }
 
 function requireQuantity(value: unknown): number {
@@ -110,15 +153,57 @@ export const reportPayment = onCall(async (request) => {
     throw new HttpsError('invalid-argument', 'El monto o la referencia del pago no son válidos.');
   }
 
+  const amountCents = amountToCents(amountUSD, 'El monto');
+  const normalizedAmount = amountCents / 100;
+  const userRef = db.doc(`users/${uid}`);
+  const duplicateQuery = db.collection('transactions')
+    .where('userId', '==', uid)
+    .where('type', '==', 'PAYMENT')
+    .where('reference', '==', reference);
   const transactionRef = db.collection('transactions').doc();
-  await transactionRef.create({
-    id: transactionRef.id,
-    userId: uid,
-    type: 'PAYMENT',
-    amountUSD,
-    date: new Date().toISOString(),
-    status: 'PENDING',
-    reference,
+  await db.runTransaction(async (transaction) => {
+    const [user, duplicates] = await Promise.all([
+      transaction.get(userRef),
+      transaction.get(duplicateQuery),
+    ]);
+    if (!user.exists || user.get('role') !== 'CLIENT') {
+      throw new HttpsError('permission-denied', 'Solo un cliente puede reportar pagos.');
+    }
+    if (duplicates.docs.some((payment) => payment.get('status') !== 'REJECTED')) {
+      throw new HttpsError('already-exists', 'Ya existe un pago con esa referencia.');
+    }
+
+    const balanceUSD = user.get('balanceUSD');
+    if (typeof balanceUSD !== 'number' || !Number.isFinite(balanceUSD)) {
+      throw new HttpsError('failed-precondition', 'No se pudo validar el saldo adeudado.');
+    }
+    const balanceCents = Math.round(balanceUSD * 100);
+    const pendingCents = await readPendingPaymentCents(transaction, uid, user);
+    if (!Number.isSafeInteger(balanceCents) || !Number.isSafeInteger(pendingCents)) {
+      throw new HttpsError('failed-precondition', 'No se pudo validar el saldo adeudado.');
+    }
+    const availableCents = Math.max(0, balanceCents - pendingCents);
+    if (amountCents > availableCents) {
+      throw new HttpsError(
+        'failed-precondition',
+        'El monto supera lo adeudado disponible, descontando los pagos pendientes.'
+      );
+    }
+    const updatedPendingCents = pendingCents + amountCents;
+    if (!Number.isSafeInteger(updatedPendingCents)) {
+      throw new HttpsError('failed-precondition', 'El total de pagos pendientes no es válido.');
+    }
+
+    transaction.create(transactionRef, {
+      id: transactionRef.id,
+      userId: uid,
+      type: 'PAYMENT',
+      amountUSD: normalizedAmount,
+      date: new Date().toISOString(),
+      status: 'PENDING',
+      reference,
+    });
+    transaction.update(userRef, { pendingPaymentCents: updatedPendingCents });
   });
   return { success: true };
 });
@@ -214,16 +299,50 @@ export const confirmPayment = onCall(async (request) => {
       throw new HttpsError('failed-precondition', 'Ese pago ya fue procesado.');
     }
     const userId = requireString(tx.get('userId'), 'userId');
-    const amountUSD = requirePositiveNumber(tx.get('amountUSD'), 'El monto');
+    const amountCents = amountToCents(tx.get('amountUSD'), 'El monto del pago');
     const reference = requireString(tx.get('reference'), 'La referencia');
     if (!/^\d{4,12}$/.test(reference)) {
       throw new HttpsError('failed-precondition', 'La referencia del pago no es válida.');
     }
     const userRef = db.doc(`users/${userId}`);
-    const user = await transaction.get(userRef);
+    const financialRef = db.doc('financials/global');
+    const [user, financial] = await Promise.all([
+      transaction.get(userRef),
+      transaction.get(financialRef),
+    ]);
     if (!user.exists) throw new HttpsError('not-found', 'El cliente ya no existe.');
-    transaction.update(txRef, { status: 'COMPLETED' });
-    transaction.update(userRef, { balanceUSD: FieldValue.increment(-amountUSD) });
+    const balanceUSD = user.get('balanceUSD');
+    if (typeof balanceUSD !== 'number' || !Number.isFinite(balanceUSD)) {
+      throw new HttpsError('failed-precondition', 'El saldo del cliente no es válido.');
+    }
+    const balanceCents = Math.round(balanceUSD * 100);
+    const pendingCents = await readPendingPaymentCents(transaction, userId, user);
+    if (!Number.isSafeInteger(balanceCents) || balanceCents < 0 || amountCents > balanceCents) {
+      throw new HttpsError('failed-precondition', 'El pago supera el saldo adeudado actual del cliente.');
+    }
+    if (pendingCents < amountCents) {
+      throw new HttpsError('failed-precondition', 'El total de pagos pendientes no coincide con este pago.');
+    }
+    if (!financial.exists || financial.get('initialized') !== true) {
+      throw new HttpsError(
+        'failed-precondition',
+        'La cuenta global aún no está inicializada. Ejecuta la inicialización financiera antes de aprobar pagos.'
+      );
+    }
+    const totalCollectedUSD = financial.get('totalCollectedUSD');
+    if (typeof totalCollectedUSD !== 'number' || !Number.isFinite(totalCollectedUSD)) {
+      throw new HttpsError('failed-precondition', 'El acumulado global de pagos no es válido.');
+    }
+
+    transaction.update(txRef, { status: 'COMPLETED', amountUSD: amountCents / 100 });
+    transaction.update(userRef, {
+      balanceUSD: (balanceCents - amountCents) / 100,
+      pendingPaymentCents: pendingCents - amountCents,
+    });
+    transaction.update(financialRef, {
+      totalCollectedUSD: FieldValue.increment(amountCents / 100),
+      updatedAt: new Date().toISOString(),
+    });
   });
   return { success: true };
 });
@@ -236,7 +355,18 @@ export const rejectPayment = onCall(async (request) => {
     if (!tx.exists || tx.get('status') !== 'PENDING' || tx.get('type') !== 'PAYMENT') {
       throw new HttpsError('failed-precondition', 'Ese pago ya fue procesado.');
     }
+    const userId = requireString(tx.get('userId'), 'userId');
+    const amountCents = amountToCents(tx.get('amountUSD'), 'El monto del pago');
+    const userRef = db.doc(`users/${userId}`);
+    const user = await transaction.get(userRef);
+    if (!user.exists) throw new HttpsError('not-found', 'El cliente ya no existe.');
+    const pendingCents = await readPendingPaymentCents(transaction, userId, user);
+    if (pendingCents < amountCents) {
+      throw new HttpsError('failed-precondition', 'El total de pagos pendientes no coincide con este pago.');
+    }
+
     transaction.update(ref, { status: 'REJECTED' });
+    transaction.update(userRef, { pendingPaymentCents: pendingCents - amountCents });
   });
   return { success: true };
 });
