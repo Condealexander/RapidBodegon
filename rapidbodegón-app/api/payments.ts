@@ -134,6 +134,10 @@ async function approvePayment(transactionId: unknown) {
 
     const userId = requiredString(payment.get('userId'), 'userId');
     const amountCents = amountToCents(payment.get('amountUSD'), 'El monto del pago');
+    const reference = requiredString(payment.get('reference'), 'La referencia');
+    if (!PAYMENT_REFERENCE_PATTERN.test(reference)) {
+      throw new ApiError(409, 'La referencia del pago no es válida.');
+    }
     const userRef = userRefFor(userId);
     const [user, financial] = await Promise.all([
       transaction.get(userRef),
