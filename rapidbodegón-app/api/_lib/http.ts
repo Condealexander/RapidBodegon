@@ -1,5 +1,5 @@
 import type { DecodedIdToken } from 'firebase-admin/auth';
-import { adminAuth, adminDb } from './firebase-admin';
+import { adminAuth, adminDb } from './firebase-admin.js';
 
 export interface ApiRequest {
   method?: string;
