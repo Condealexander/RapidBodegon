@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback, ReactNode } from 'react';
 import { User, Product, Transaction, AppConfig, Expense, FinancialTotals } from '../types';
 import { mockProducts, mockConfig, mockTransactions } from '../data/mock';
-import { db, auth, functions } from '../firebase';
+import { db, auth } from '../firebase';
 import {
   collection, doc, onSnapshot, setDoc, updateDoc, increment, getDoc, getDocFromServer,
   runTransaction, writeBatch, query, where, orderBy, limit
@@ -14,7 +14,6 @@ import {
   User as FirebaseAuthUser,
   UserCredential
 } from 'firebase/auth';
-import { httpsCallable } from 'firebase/functions';
 import { getPreviousCutoff, listPastUnclosedCycles } from '../utils/cycle';
 import { fromCents, toCents } from '../utils/format';
 import { closeCycleIfMissing } from './cycleClosures';
@@ -670,6 +669,38 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     }
   };
 
+  const callPaymentsApi = async (
+    action: 'report' | 'approve' | 'reject',
+    payload: Record<string, unknown>,
+  ): Promise<RegisterResult> => {
+    const firebaseUser = auth.currentUser;
+    if (!firebaseUser) return { success: false, error: 'Debes iniciar sesión.' };
+
+    try {
+      const idToken = await firebaseUser.getIdToken();
+      const response = await fetch('/api/payments', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        cache: 'no-store',
+        body: JSON.stringify({ action, ...payload }),
+      });
+      const result = await response.json() as { success?: boolean; error?: string };
+      if (!response.ok || result.success !== true) {
+        return {
+          success: false,
+          error: result.error || 'No se pudo completar la operación. Intenta de nuevo.',
+        };
+      }
+      return { success: true };
+    } catch (error) {
+      console.error('Error comunicándose con la API de pagos:', error);
+      return { success: false, error: 'No se pudo conectar con el servidor. Verifica tu conexión e intenta de nuevo.' };
+    }
+  };
+
   const reportPayment = async (userId: string, amountUSD: number, reference: string): Promise<RegisterResult> => {
     if (!currentUser || currentUser.id !== userId || currentUser.role !== 'CLIENT') {
       return { success: false, error: 'Solo puedes reportar pagos de tu propia cuenta.' };
@@ -679,37 +710,17 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       return { success: false, error: 'Ingresa un monto válido.' };
     }
 
-    try {
-      const reportPaymentCall = httpsCallable(functions, 'reportPayment');
-      await reportPaymentCall({
-        amountUSD: fromCents(amountCents),
-        reference: reference.trim(),
-      });
-      return { success: true };
-    } catch (e: any) {
-      return { success: false, error: e?.message || 'No se pudo reportar el pago. Intenta de nuevo.' };
-    }
+    return callPaymentsApi('report', {
+      amountUSD: fromCents(amountCents),
+      reference: reference.trim(),
+    });
   };
 
-  const approvePayment = async (transactionId: string): Promise<RegisterResult> => {
-    try {
-      const approvePaymentCall = httpsCallable(functions, 'confirmPayment');
-      await approvePaymentCall({ transactionId });
-      return { success: true };
-    } catch (e: any) {
-      return { success: false, error: e?.message || 'No se pudo aprobar el pago. Intenta de nuevo.' };
-    }
-  };
+  const approvePayment = async (transactionId: string): Promise<RegisterResult> =>
+    callPaymentsApi('approve', { transactionId });
 
-  const rejectPayment = async (transactionId: string): Promise<RegisterResult> => {
-    try {
-      const rejectPaymentCall = httpsCallable(functions, 'rejectPayment');
-      await rejectPaymentCall({ transactionId });
-      return { success: true };
-    } catch (e: any) {
-      return { success: false, error: e?.message || 'No se pudo rechazar el pago. Intenta de nuevo.' };
-    }
-  };
+  const rejectPayment = async (transactionId: string): Promise<RegisterResult> =>
+    callPaymentsApi('reject', { transactionId });
 
   const addExpense = async (description: string, amountUSD: number): Promise<RegisterResult> => {
     if (currentUser?.role !== 'ADMIN') {
