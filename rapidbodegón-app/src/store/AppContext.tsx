@@ -795,9 +795,14 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
         return { success: true, updated: false };
       }
 
-      const response = await fetch('https://ve.dolarapi.com/v1/dolares', {
-        signal: AbortSignal.timeout(10000),
-      });
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 10000);
+      let response: Response;
+      try {
+        response = await fetch('https://ve.dolarapi.com/v1/dolares', { signal: controller.signal });
+      } finally {
+        window.clearTimeout(timeoutId);
+      }
 
       if (!response.ok) {
         throw new Error(`DolarApi respondió con HTTP ${response.status}.`);

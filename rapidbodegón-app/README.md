@@ -45,12 +45,6 @@ en la versión inicial:
   cliente un encabezado adaptable a móviles y mayor separación entre secciones.
 - El panel administrativo comparte la identidad visual del inicio de sesión y
   ClientView, con adaptaciones para modo claro, gráficos y estados.
-- Tarjetas, encabezados, botones y campos comparten tratamiento visual; los
-  controles principales conservan foco visible, y los campos de cliente/admin
-  usan tamaño de lectura cómodo en móvil. Superficies y bordes se adaptan al
-  tema claro y oscuro. Login permite desplazamiento vertical en pantallas bajas
-  y mantiene visible su botón de acceso junto al aviso de privacidad, que
-  conserva contraste legible en tema claro.
 - Google Analytics 4 mide vistas generales solo después de que la persona acepta
   la analítica; se puede rechazar o retirar el consentimiento desde Privacidad.
 - Scripts de administración con Firebase Admin SDK para crear usuarios y
@@ -112,12 +106,9 @@ alineado con las prácticas reales y los requisitos aplicables.
   numéricas de 4 a 12 dígitos. El administrador verifica manualmente en el banco
   si el pago se recibió y aprueba o rechaza el reporte; una referencia no se
   puede reutilizar desde la interfaz mientras otro reporte con ella no esté
-  rechazado. El monto máximo reportable es el saldo adeudado menos otros pagos
-  que sigan pendientes de validación; la callable del backend vuelve a validar
-  el saldo antes de aceptar el reporte. El campo de monto inicia en `0.00` (o
-  `0,00` en Bs) y aplica una máscara de centavos: al escribir o pegar dígitos
-  los interpreta con dos decimales automáticos (por ejemplo, `1234` se muestra
-  como `12.34` / `12,34`).
+  rechazado. El campo de monto inicia en `0.00` (o `0,00` en Bs) y aplica una
+  máscara de centavos: al escribir o pegar dígitos los interpreta con dos
+  decimales automáticos (por ejemplo, `1234` se muestra como `12.34` / `12,34`).
 - Consulta historial de pagos y consumos, y recibe onboarding y aviso de
   privacidad.
 - Visualiza precios y productos disponibles, ocultando items sin stock.
@@ -224,31 +215,24 @@ nativo completo; esto queda como siguiente paso operativo.
 
 ## Cloud Functions y backend
 
-Las Callable Functions de `functions/` usan Node.js 22 y Firebase Functions
-v7. El flujo de pagos ya está conectado desde el cliente: reportar, aprobar y
-rechazar se ejecutan server-side. El backend valida identidad, rol, saldo,
-referencias repetidas y pagos pendientes; serializa reportes concurrentes por
-cliente y actualiza en una transacción el estado del pago, el saldo, el
-acumulado financiero y `users/{uid}.pendingPaymentCents`. Ese contador interno
-se inicializa desde pagos históricos pendientes cuando se usa por primera vez.
+Hay un scaffold de Cloud Functions en `functions/` preparado con Node.js 22 y
+Firebase Functions v7. El código incluye validaciones de UID y acceso de admin,
+pero la aplicación sigue operando con Firestore y la lógica del cliente actual
+hasta que el backend se despliegue y valide en producción.
 
-`src/firebase.ts` configura Functions en `us-central1` y conecta su emulador
-cuando `VITE_USE_FIREBASE_EMULATORS=true`. Las reglas locales ya reservan las
-escrituras de pagos a Functions, pero las reglas y funciones deben desplegarse
-antes de publicar la versión web conectada. La notificación externa por
-CallMeBot sigue aplazada y no se ejecuta en este repositorio.
+Este estado es intencional:
 
-Para validar localmente, inicia los emuladores de Auth, Firestore y Functions
-desde la carpeta de la aplicación y usa `VITE_USE_FIREBASE_EMULATORS=true` en
-el entorno de Vite. Antes de publicar, valida el flujo completo y coordina el
-despliegue de Functions, reglas y frontend; la compilación no despliega ni
-prueba recursos de Firebase en producción.
+- No se conectan Callable Functions desde el cliente.
+- No se despliegan reglas que dependan del backend antes de migrar y probar la
+  experiencia completa.
+- La notificación externa por CallMeBot queda aplazada y no se ejecuta en este
+  repositorio.
 
 ## Datos de Firestore
 
 | Colección | Campos principales |
 |---|---|
-| `users/{uid}` | `id`, `name`, `role` (`ADMIN` o `CLIENT`), `balanceUSD`, `pendingPaymentCents?` (contador interno del backend) |
+| `users/{uid}` | `id`, `name`, `role` (`ADMIN` o `CLIENT`), `balanceUSD` |
 | `products/{id}` | `id`, `name`, `priceUSD`, `stock` |
 | `transactions/{id}` | `userId`, `type` (`CONSUMPTION` o `PAYMENT`), `amountUSD`, `date`, `status` (`PENDING`, `COMPLETED` o `REJECTED`), `productId?`, `quantity?`, `reference?` |
 | `config/global` | `exchangeRate`, `cutoffDays`, `bankDetails` |
@@ -287,14 +271,10 @@ menos los egresos del mismo período. El disponible global es acumulado entre
 ciclos y no se reinicia al corte. En el panel, el historial del cliente lista
 solo sus consumos completados desde el corte vigente.
 
-Firebase App Check sigue desactivado por defecto y solo se inicializa si
-`VITE_APP_CHECK_ENABLED=true`, hay una clave `VITE_RECAPTCHA_SITE_KEY` y no se
-usan emuladores. Antes de inicializarlo, el cliente comprueba durante hasta
-cuatro segundos si el endpoint de reCAPTCHA Enterprise es alcanzable; si falla,
-continúa la sesión sin App Check para evitar que una carga bloqueada deje
-Firestore esperando indefinidamente. La CSP de Vercel permite ese chequeo.
-App Check no está actualmente en modo `Enforced`; antes de activarlo en un
-entorno real, valida la clave, el dominio y el flujo de Auth/Firestore.
+La inicialización de Firebase App Check está temporalmente desactivada en el
+cliente: la carga de reCAPTCHA fallaba en producción e impedía usar Firestore.
+App Check no está actualmente en modo `Enforced`; antes de habilitarlo o
+endurecerlo, hay que corregir y verificar su inicialización en producción.
 
 Antes de confiar en producción:
 
@@ -458,17 +438,10 @@ pagos. No ejecutar `firebase deploy --only functions`.
 ## Documentación adicional
 
 - `memory.md`: contexto técnico, stack y arquitectura del repositorio.
-- `agent.md` es un punto de entrada que remite a las pautas canónicas de
-  `.github/copilot-instructions.md`; `memory.md` contiene contexto técnico.
-- `.github/agents/*.agent.md`: agente general (RapidBodegon) y especialistas
-  opcionales para UX, auditoría, backend Firebase (RapidBodegon-Backend) y
-  mantenimiento web/PWA/Capacitor (RapidBodegon-Platform). Los especialistas
-  orientan tareas acotadas; sus alcances y verificaciones no implican que una
-  migración o validación en producción ya se haya completado.
-- `.agents/skills/modern-web-guidance/`: guías de plataforma web para apoyar
-  tareas de interfaz, accesibilidad y rendimiento. Son orientación para los
-  agentes, no dependencias de la aplicación; adapta sus recomendaciones a React,
-  TypeScript y la compatibilidad web/PWA/Capacitor del proyecto.
+- `agent.md` y `.github/copilot-instructions.md`: pautas generales de trabajo.
+- `.github/agents/*.agent.md`: instrucciones de los agentes especializados, incluidos
+  desarrollo (RapidBodegón), Fase 2 (Cloud Functions/WhatsApp), Fase 3
+  (PWA/Capacitor), UX Expert y auditoría del repositorio (`repo-audit.agent.md`).
 
 ## Tema visual
 
@@ -525,32 +498,6 @@ esa comprobación.
 
 ## Historial de actualizaciones recientes
 
-- **2026-12-01:** se sustituyen dos temporizadores manuales de cancelación de
-  solicitudes externas por `AbortSignal.timeout`, conservando los límites de
-  cuatro y diez segundos para App Check y la consulta de tasa.
-- **2026-11-17:** los reportes de pago de clientes no pueden superar el saldo
-  adeudado disponible; se descuentan reportes pendientes al calcular el máximo
-  y se vuelve a validar el saldo al registrar y aprobar para evitar pagos por
-  encima de la deuda, incluso si el saldo cambió mientras el reporte esperaba.
-- **2026-11-17:** App Check queda habilitable explícitamente por variable de
-  entorno; un chequeo acotado de reCAPTCHA evita dejar Firestore esperando si el
-  script no es alcanzable, y la CSP permite la solicitud necesaria. El estado
-  predeterminado sigue desactivado y no se habilita `Enforced`.
-- **2026-11-11:** se incorpora Modern Web Guidance como skill compartido para
-  asistentes de código, con guías versionadas en `.agents/skills/` y
-  `skills-lock.json`. Es una herramienta de desarrollo; no modifica el
-  comportamiento de la aplicación ni añade dependencias npm.
-- **2026-11-10:** se reorganizan las personalizaciones de agentes: las
-  instrucciones generales se consolidan en `.github/copilot-instructions.md`,
-  los agentes de backend y plataforma dejan de estar definidos como fases con
-  requisitos de cierre obsoletos, y `agent.md` pasa a ser un punto de entrada.
-  Se actualiza esta documentación; no cambia el comportamiento de la app.
-- **2026-11-06:** se unifica el tratamiento visual de tarjetas, encabezados,
-  botones y campos de ClientView y AdminView, con superficies acordes al tema,
-  espaciado compacto de encabezados en móvil y controles de formulario legibles.
-  Login ya no recorta su contenido vertical en pantallas bajas y se mejora el
-  contraste del aviso de privacidad en tema claro; en móvil, el aviso ya no
-  cubre el botón de acceso.
 - **2026-11-06:** el panel administrativo filtra clientes por saldo actual y
   permite preparar varios productos antes de registrar un consumo atómico;
   también reorganiza las secciones en móvil. Los importes de consumo y el saldo

@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { useApp } from '../store/AppContext';
-import { formatCurrency, formatBs, fromCents, roundToCents, toCents } from '../utils/format';
+import { formatCurrency, formatBs, roundToCents } from '../utils/format';
 import { CUTOFF_DAYS, getNextCutoff, daysUntilNextCutoff, formatCutoffDate } from '../utils/cycle';
 import {
   Copy, Check, LogOut, Wallet, Info, Receipt, CheckCircle2, Clock, AlertCircle, ShoppingBag, CalendarClock
@@ -72,9 +72,9 @@ export const ClientView = () => {
     [userTransactions]
   );
   const pendingPaymentsAmount = useMemo(
-    () => fromCents(myPayments
+    () => myPayments
       .filter(t => t.status === 'PENDING')
-      .reduce((acc, t) => acc + toCents(t.amountUSD), 0)),
+      .reduce((acc, t) => acc + t.amountUSD, 0),
     [myPayments]
   );
 
@@ -88,9 +88,6 @@ export const ClientView = () => {
     Number.isFinite(normalizedPaymentAmount) && normalizedPaymentAmount > 0
       ? roundToCents(currency === 'BS' && canUseBs ? normalizedPaymentAmount / rate : normalizedPaymentAmount)
       : 0;
-  const maxReportableAmountUSD = fromCents(
-    Math.max(0, toCents(currentUser.balanceUSD) - toCents(pendingPaymentsAmount))
-  );
 
   const nextCutoff = getNextCutoff();
   const daysLeft = daysUntilNextCutoff();
@@ -130,12 +127,6 @@ export const ClientView = () => {
       : roundedInputAmount;
     if (!Number.isFinite(reportedAmountUSD) || reportedAmountUSD < 0.1) {
       setPaymentError('Ingresa un monto válido.');
-      return;
-    }
-    if (reportedAmountUSD > maxReportableAmountUSD) {
-      setPaymentError(
-        `El monto supera lo adeudado disponible. Máximo para reportar: ${formatCurrency(maxReportableAmountUSD)}.`
-      );
       return;
     }
     const ref = paymentRef.trim();
@@ -376,7 +367,7 @@ export const ClientView = () => {
               ) : (
                 <form onSubmit={handleReportPayment} className="space-y-4">
                   {paymentError && (
-                    <div role="alert" className="flex items-start gap-2 p-3 rounded-lg bg-red-500/10 border border-red-500/20 text-red-400 text-sm">
+                    <div className="flex items-start gap-2 p-3 rounded-lg bg-red-500/10 border border-red-500/20 text-red-400 text-sm">
                       <AlertCircle size={16} className="shrink-0 mt-0.5" />
                       <span>⚠️ {paymentError}</span>
                     </div>
@@ -420,10 +411,6 @@ export const ClientView = () => {
                       }}
                       required
                     />
-                    <p className="text-xs text-slate-400 mt-1">
-                      Máximo disponible, descontando pagos en validación: {formatCurrency(maxReportableAmountUSD)}
-                      {currency === 'BS' && canUseBs && ` (${formatBs(maxReportableAmountUSD, rate)})`}.
-                    </p>
                     {currency === 'BS' && amountUSD > 0 && (
                       <p className="text-xs text-slate-400 mt-1">
                         Equivale a <strong>{formatCurrency(amountUSD)}</strong> a la tasa del día.
