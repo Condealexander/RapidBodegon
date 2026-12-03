@@ -28,8 +28,14 @@ en la versión inicial:
 - Actualización diaria de la tasa de cobro desde DolarApi al abrir el panel
   administrativo y al comenzar un nuevo día venezolano mientras la sesión de
   administración sigue activa, con opción de ajuste manual y registro de origen/hora.
-- Preparación de Cloud Functions (Node 22) para backend server-side, sin
-  conectarlas aún al cliente ni desplegarlas en producción.
+- API serverless de Vercel (`api/payments.ts`) para reportar, aprobar y
+  rechazar pagos con Firebase Admin SDK. Verifica tokens de Firebase
+  Authentication, comprueba el rol ADMIN en Firestore y actualiza pagos,
+  saldos y el contador de pendientes mediante transacciones atómicas. No
+  requiere Firebase Cloud Functions ni el plan Blaze.
+- Las escrituras de pagos desde el navegador continúan bloqueadas por
+  `firestore.rules`; la API usa credenciales de servicio exclusivamente en
+  el servidor de Vercel.
 - Soporte para temas claro/oscuro, importación de inventario y cierre de ciclos.
 - Selección del tema claro/oscuro disponible desde el inicio de sesión; la
   preferencia guardada se conserva al entrar en la vista de cliente o admin.
@@ -51,6 +57,8 @@ en la versión inicial:
 - React 19 + TypeScript + Vite 6.
 - Tailwind CSS 4 para la interfaz.
 - Firebase Authentication + Cloud Firestore.
+- Firebase Admin SDK en endpoints serverless de Vercel para operaciones
+  financieras privilegiadas.
 - Recharts para dashboards y métricas administrativas.
 - SheetJS (`xlsx`) para importación de inventario desde Excel/CSV.
 - Vite PWA + Capacitor para app instalable y packaging nativo.
@@ -341,7 +349,7 @@ npm run analyze
 - `npm run build`: build de producción de la app.
 - `npm run analyze`: genera `dist/stats.html` para revisar tamaño y chunks.
 - `npm run cap:sync`: compila y sincroniza cambios con Capacitor.
-- `npm --prefix functions run build`: compila Cloud Functions.
+- La API financiera se ejecuta en Vercel; las operaciones usan Firebase Admin SDK y no tienen emulador local de Cloud Functions.
 - `firebase emulators:exec --only firestore,auth --project demo-cycle-volume "node --experimental-strip-types --test src/utils/cycle.test.mjs"`: prueba cierres por período con más de 1.000 movimientos sintéticos y reglas locales.
 
 En VS Code, `.vscode/mcp.json` configura Playwright MCP para interactuar con la
@@ -386,6 +394,37 @@ No se midieron LCP, INP o CLS ni la respuesta visual con datos representativos:
 no había navegador automatizado ni dispositivo disponible en el entorno. Estos
 tamaños de build no deben presentarse como Web Vitals ni como validación de
 producción.
+
+## API financiera de Vercel
+
+El endpoint `POST /api/payments` recibe un token ID de Firebase Authentication
+en `Authorization: Bearer <token>` y una acción (`report`, `approve` o
+`reject`). El servidor verifica el token (incluida la revocación), obtiene el
+rol vigente desde `users/{uid}` y usa Firebase Admin SDK para aplicar la
+operación. Los clientes solo pueden reportar pagos de su propia sesión; las
+acciones de aprobación y rechazo exigen rol `ADMIN`.
+
+Los reportes validan monto, referencia numérica de 4 a 12 dígitos, referencia
+duplicada, saldo adeudado y saldo disponible descontando pagos pendientes.
+La creación del pago y el incremento de `pendingPaymentCents` se realizan en
+una transacción. Aprobar actualiza el estado, reduce el saldo del cliente,
+reduce el contador pendiente e incrementa el acumulado global en una sola
+transacción. Rechazar cambia el estado y libera el monto reservado del
+contador pendiente, también de forma atómica. Los pagos rechazados pueden
+volver a reportarse con la misma referencia.
+
+**Configuración requerida en Vercel:** crear la variable de entorno
+`FIREBASE_SERVICE_ACCOUNT_JSON` con el JSON completo de una cuenta de servicio
+del mismo proyecto Firebase que utiliza la aplicación. La cuenta debe tener
+permisos de Firebase Authentication para verificar tokens y permisos de
+Firestore para leer/escribir los documentos utilizados por el endpoint. La
+variable debe configurarse para Production, Preview y Development según los
+entornos que se utilicen. Nunca guardar el JSON en Git, en variables `VITE_*`
+ni en el navegador. Después de configurarla, generar un nuevo deployment.
+
+El directorio `functions/` queda como código legado de la migración anterior,
+pero ya no forma parte de `firebase.json` ni es necesario para el flujo web de
+pagos. No ejecutar `firebase deploy --only functions`.
 
 ## Despliegue
 
@@ -541,6 +580,14 @@ esa comprobación.
   flotantes. Los adornos respetan movimiento reducido y no bloquean controles.
 - **2026-11-06:** se cierra el diálogo de privacidad después de guardar
   correctamente la aceptación o el rechazo de analítica.
+- **2026-12-02:** el reporte, aprobación y rechazo de pagos se trasladan desde
+  Callable Cloud Functions a `POST /api/payments` en Vercel con Firebase Admin
+  SDK. Se verifican tokens y roles en servidor; la creación, aprobación y
+  rechazo de pagos mantienen validaciones de referencia, deuda y contador
+  pendiente mediante transacciones atómicas. Se retira el SDK Functions del
+  frontend y la configuración de despliegue/emulador de Functions de
+  `firebase.json`. Se requiere configurar `FIREBASE_SERVICE_ACCOUNT_JSON` en
+  Vercel antes de habilitar el flujo en producción.
 
 ## Licencia
 

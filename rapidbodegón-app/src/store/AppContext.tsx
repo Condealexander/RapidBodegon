@@ -669,70 +669,58 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     }
   };
 
+  const callPaymentsApi = async (
+    action: 'report' | 'approve' | 'reject',
+    payload: Record<string, unknown>,
+  ): Promise<RegisterResult> => {
+    const firebaseUser = auth.currentUser;
+    if (!firebaseUser) return { success: false, error: 'Debes iniciar sesión.' };
+
+    try {
+      const idToken = await firebaseUser.getIdToken();
+      const response = await fetch('/api/payments', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        cache: 'no-store',
+        body: JSON.stringify({ action, ...payload }),
+      });
+      const result = await response.json() as { success?: boolean; error?: string };
+      if (!response.ok || result.success !== true) {
+        return {
+          success: false,
+          error: result.error || 'No se pudo completar la operación. Intenta de nuevo.',
+        };
+      }
+      return { success: true };
+    } catch (error) {
+      console.error('Error comunicándose con la API de pagos:', error);
+      return { success: false, error: 'No se pudo conectar con el servidor. Verifica tu conexión e intenta de nuevo.' };
+    }
+  };
+
   const reportPayment = async (userId: string, amountUSD: number, reference: string): Promise<RegisterResult> => {
-    try {
-      const txRef = doc(collection(db, 'transactions'));
-      const newTx: Transaction = {
-        id: txRef.id,
-        userId,
-        type: 'PAYMENT',
-        amountUSD,
-        date: new Date().toISOString(),
-        status: 'PENDING',
-        reference
-      };
-      await setDoc(txRef, newTx);
-      return { success: true };
-    } catch {
-      return { success: false, error: 'No se pudo reportar el pago. Intenta de nuevo.' };
+    if (!currentUser || currentUser.id !== userId || currentUser.role !== 'CLIENT') {
+      return { success: false, error: 'Solo puedes reportar pagos de tu propia cuenta.' };
     }
+    const amountCents = toCents(amountUSD);
+    if (!Number.isFinite(amountUSD) || !Number.isSafeInteger(amountCents) || amountCents <= 0) {
+      return { success: false, error: 'Ingresa un monto válido.' };
+    }
+
+    return callPaymentsApi('report', {
+      amountUSD: fromCents(amountCents),
+      reference: reference.trim(),
+    });
   };
 
-  const approvePayment = async (transactionId: string): Promise<RegisterResult> => {
-    const txRef = doc(db, 'transactions', transactionId);
-    const financialRef = doc(db, 'financials', 'global');
-    try {
-      await runTransaction(db, async (transaction) => {
-        const txSnap = await transaction.get(txRef);
-        if (!txSnap.exists()) throw new Error('La transacción ya no existe.');
-        const tx = txSnap.data() as Transaction;
-        if (tx.type !== 'PAYMENT' || tx.status !== 'PENDING') {
-          throw new Error('Ese pago ya fue procesado.');
-        }
-        const financialSnap = await transaction.get(financialRef);
-        if (!financialSnap.exists() || financialSnap.get('initialized') !== true) {
-          throw new Error('La cuenta global aún no está inicializada. Ejecuta el script de inicialización financiera antes de aprobar pagos.');
-        }
-        transaction.update(txRef, { status: 'COMPLETED' });
-        transaction.update(doc(db, 'users', tx.userId), { balanceUSD: increment(-tx.amountUSD) });
-        transaction.update(financialRef, {
-          totalCollectedUSD: increment(tx.amountUSD),
-          updatedAt: new Date().toISOString(),
-        });
-      });
-      return { success: true };
-    } catch (e: any) {
-      return { success: false, error: e?.message || 'No se pudo aprobar el pago. Intenta de nuevo.' };
-    }
-  };
+  const approvePayment = async (transactionId: string): Promise<RegisterResult> =>
+    callPaymentsApi('approve', { transactionId });
 
-  const rejectPayment = async (transactionId: string): Promise<RegisterResult> => {
-    const txRef = doc(db, 'transactions', transactionId);
-    try {
-      await runTransaction(db, async (transaction) => {
-        const txSnap = await transaction.get(txRef);
-        if (!txSnap.exists()) throw new Error('La transacción ya no existe.');
-        const tx = txSnap.data() as Transaction;
-        if (tx.type !== 'PAYMENT' || tx.status !== 'PENDING') {
-          throw new Error('Ese pago ya fue procesado.');
-        }
-        transaction.update(txRef, { status: 'REJECTED' });
-      });
-      return { success: true };
-    } catch (e: any) {
-      return { success: false, error: e?.message || 'No se pudo rechazar el pago. Intenta de nuevo.' };
-    }
-  };
+  const rejectPayment = async (transactionId: string): Promise<RegisterResult> =>
+    callPaymentsApi('reject', { transactionId });
 
   const addExpense = async (description: string, amountUSD: number): Promise<RegisterResult> => {
     if (currentUser?.role !== 'ADMIN') {
